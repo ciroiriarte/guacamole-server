@@ -37,6 +37,7 @@
 #include <guacamole/thread.h>
 #include <guacamole/user.h>
 
+#include <limits.h>
 #include <pthread.h>
 
 int guac_spice_user_join_handler(guac_user* user, int argc, char** argv) {
@@ -101,6 +102,7 @@ int guac_spice_user_join_handler(guac_user* user, int argc, char** argv) {
                 primary->x_position = 0;
                 primary->top_offset = 0;
                 primary->left_offset = 0;
+                primary->client_left_offset = INT_MIN;
                 spice_client->monitors_count = 1;
                 spice_client->resize_pending = 1;
             }

@@ -222,6 +222,14 @@ void guac_spice_channel_new(SpiceSession* session, SpiceChannel* channel,
     if (SPICE_IS_MAIN_CHANNEL(channel)) {
         guac_client_log(client, GUAC_LOG_DEBUG, "Connecting SPICE main channel.");
         spice_client->main_channel = SPICE_MAIN_CHANNEL(channel);
+
+        /*
+         * Monitor positions are computed by guacd, from the offsets the
+         * client supplies. Without this, spice-gtk rewrites the monitors
+         * config into a left-to-right row at y = 0 before sending it.
+         */
+        g_object_set(channel, "disable-display-align", TRUE, NULL);
+
         g_signal_connect(channel, "main-mouse-update",
                 G_CALLBACK(guac_spice_main_mouse_update), client);
 
