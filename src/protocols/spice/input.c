@@ -29,6 +29,7 @@
 #include <spice-client.h>
 #include <spice/vd_agent.h>
 
+
 /**
  * Translates a Guacamole mouse button mask into the equivalent SPICE button
  * state mask (a bitwise OR of SPICE_MOUSE_BUTTON_MASK_* values). Only the
@@ -375,17 +376,41 @@ int guac_spice_user_key_handler(guac_user* user, int keysym, int pressed) {
 }
 
 /**
+ * Recomputes the x_position and left_offset of every active monitor. A
+ * monitor's x_position is its array index. Monitors are tiled left-to-right,
+ * so its left_offset is the sum of the widths of the monitors before it. Must
+ * be called on the SPICE event-loop thread whenever the monitor set changes.
+ *
+ * @param spice_client
+ *     The SPICE client whose monitor offsets should be recomputed.
+ */
+static void guac_spice_monitors_recalc_offsets(guac_spice_client* spice_client) {
+
+    int left = 0;
+    for (int i = 0; i < spice_client->monitors_count; i++) {
+
+        guac_spice_monitor* monitor = &spice_client->monitors[i];
+        monitor->x_position = i;
+        monitor->left_offset = left;
+        left += monitor->width;
+
+    }
+
+}
+
+/**
  * The debounce interval, in milliseconds, over which rapid client resize
  * requests are coalesced into a single guest monitors config. A burst of
- * resize requests (e.g. while the browser window is being dragged to a new
- * size) results in exactly one config push per interval, giving the guest
- * SPICE agent time to apply each size rather than being forced to reconfigure
- * on every request.
+ * resize requests (e.g. from a primary and secondary monitor window both
+ * resizing) results in exactly one config push per interval, giving the guest
+ * SPICE agent time to apply the layout rather than being forced to reconfigure
+ * on every request (which causes the guest to thrash between clone, extend, and
+ * disabled states).
  */
 #define GUAC_SPICE_RESIZE_DEBOUNCE_MS 500
 
 /**
- * Applies the most recently requested display size to the guest as a single
+ * Applies the currently requested monitor layout to the guest as a single
  * monitors config. Invoked from the debounced timer scheduled by
  * guac_spice_resize_try(); runs on the SPICE event-loop thread.
  *
@@ -414,22 +439,53 @@ static gboolean guac_spice_resize_flush(gpointer data) {
             || !spice_client->resize_display_ready)
         return G_SOURCE_REMOVE;
 
-    int width = spice_client->resize_pending_width;
-    int height = spice_client->resize_pending_height;
+    /*
+     * spice-gtk rejects negative positions, and a client may place a monitor
+     * above the primary. Shift the layout so that the topmost monitor is at
+     * y = 0.
+     */
+    int min_top = 0;
+    for (int i = 0; i < spice_client->monitors_count; i++) {
+        if (spice_client->monitors[i].top_offset < min_top)
+            min_top = spice_client->monitors[i].top_offset;
+    }
+
+    /* Enable and position every active monitor */
+    for (int i = 0; i < spice_client->monitors_count; i++) {
+        guac_spice_monitor* monitor = &spice_client->monitors[i];
+        int top = monitor->top_offset - min_top;
+        spice_main_channel_update_display_enabled(spice_client->main_channel,
+                i, TRUE, FALSE);
+        spice_main_channel_update_display(spice_client->main_channel, i,
+                monitor->left_offset, top,
+                monitor->width, monitor->height, FALSE);
+        guac_client_log(client, GUAC_LOG_DEBUG,
+                "resize_try: sending monitor %d -> +%d+%d %dx%d",
+                i, monitor->left_offset, top,
+                monitor->width, monitor->height);
+    }
 
     /*
-     * Enable and size monitor 0, then explicitly push the monitors config to
-     * the guest agent. Sending explicitly (rather than via update_display's
-     * debounced timer) ensures every resize is delivered deterministically.
+     * Disable any monitors that were previously enabled but have since been
+     * removed
      */
-    spice_main_channel_update_display_enabled(spice_client->main_channel, 0, TRUE, FALSE);
-    spice_main_channel_update_display(spice_client->main_channel, 0, 0, 0,
-            width, height, FALSE);
+    for (int i = spice_client->monitors_count;
+            i < spice_client->resize_monitors_pushed; i++)
+        spice_main_channel_update_display_enabled(spice_client->main_channel,
+                i, FALSE, FALSE);
+
+    /*
+     * Push the whole layout to the guest agent in a single, explicit monitors
+     * config (rather than via update_display's debounced timer) so every
+     * resize is delivered deterministically.
+     */
     spice_main_channel_send_monitor_config(spice_client->main_channel);
 
+    spice_client->resize_monitors_pushed = spice_client->monitors_count;
     spice_client->resize_pending = 0;
     guac_client_log(client, GUAC_LOG_DEBUG,
-            "Sent guest display resize to %dx%d", width, height);
+            "Sent guest display config: %d monitor(s)",
+            spice_client->monitors_count);
 
     return G_SOURCE_REMOVE;
 
@@ -455,8 +511,9 @@ void guac_spice_resize_try(guac_client* client) {
         return;
 
     /*
-     * Coalesce: if a flush is already scheduled, the latest queued size will be
-     * picked up when it fires — no need to schedule another.
+     * Coalesce: if a flush is already scheduled, the latest monitor layout
+     * will be picked up when it fires, so there is no need to schedule
+     * another.
      */
     if (spice_client->resize_timer_source != 0)
         return;
@@ -521,23 +578,161 @@ void guac_spice_resize_agent_updated(SpiceMainChannel* channel,
 }
 
 /**
- * Handler which, on the SPICE event-loop thread, records a queued resize
- * request and attempts to send it (subject to guest readiness).
+ * Returns whether the bounding rectangle of the current monitor layout fits
+ * within the largest surface guacd can display. Each monitor is individually
+ * limited to GUAC_DISPLAY_MAX_WIDTH x GUAC_DISPLAY_MAX_HEIGHT, but the guest
+ * combines all monitors into a single primary surface, which is subject to the
+ * same limit: a layout whose monitors are each acceptable can still produce a
+ * surface that cannot be rendered.
+ *
+ * @param spice_client
+ *     The SPICE client whose monitor layout should be checked. The offsets of
+ *     every monitor must already have been recomputed.
+ *
+ * @return
+ *     Non-zero if the combined layout fits, zero otherwise.
+ */
+static int guac_spice_monitors_fit(const guac_spice_client* spice_client) {
+
+    /* Wider arithmetic, so that no combination of bounded values overflows */
+    long long min_left = 0, min_top = 0, max_right = 0, max_bottom = 0;
+
+    for (int i = 0; i < spice_client->monitors_count; i++) {
+
+        const guac_spice_monitor* monitor = &spice_client->monitors[i];
+        long long left   = monitor->left_offset;
+        long long top    = monitor->top_offset;
+        long long right  = left + monitor->width;
+        long long bottom = top + monitor->height;
+
+        if (left < min_left)     min_left = left;
+        if (top < min_top)       min_top = top;
+        if (right > max_right)   max_right = right;
+        if (bottom > max_bottom) max_bottom = bottom;
+
+    }
+
+    return max_right - min_left <= GUAC_DISPLAY_MAX_WIDTH
+        && max_bottom - min_top <= GUAC_DISPLAY_MAX_HEIGHT;
+
+}
+
+/**
+ * Handler which, on the SPICE event-loop thread, applies a queued per-monitor
+ * resize request to the monitor set and attempts to send the resulting
+ * monitors config (subject to guest readiness).
  *
  * @param call
  *     The deferred call whose client member is the guac_client, and whose
- *     args[0] and args[1] are the requested display width and height in
- *     pixels.
+ *     args[0] through args[3] are the requested width and height in pixels,
+ *     the monitor's x_position and its top offset. A non-positive width or
+ *     height closes the secondary monitor at x_position.
  */
 static void guac_spice_do_queue_resize(guac_spice_deferred_call* call) {
 
     guac_client* client = call->client;
     guac_spice_client* spice_client = (guac_spice_client*) client->data;
 
-    spice_client->resize_pending_width = (int) call->args[0];
-    spice_client->resize_pending_height = (int) call->args[1];
-    spice_client->resize_pending = 1;
+    int width      = (int) call->args[0];
+    int height     = (int) call->args[1];
+    int x_position = (int) call->args[2];
+    int top_offset = (int) call->args[3];
 
+    /*
+     * Number of monitors permitted (primary plus the configured secondaries),
+     * capped at the number of heads guacd supports
+     */
+    int max_monitors = spice_client->settings->max_secondary_monitors + 1;
+    if (max_monitors > GUAC_SPICE_MAX_MONITORS)
+        max_monitors = GUAC_SPICE_MAX_MONITORS;
+
+    /* A positive size adds or updates the monitor at x_position */
+    if (width > 0 && height > 0) {
+
+        /*
+         * Ignore out-of-range or disallowed indexes, and refuse to create a
+         * gap in the (contiguous) monitor layout
+         */
+        if (x_position < 0 || x_position >= max_monitors
+                || x_position > spice_client->monitors_count)
+            return;
+
+        /*
+         * Clamp client-supplied dimensions so the sum of monitor widths
+         * accumulated by guac_spice_monitors_recalc_offsets() cannot overflow
+         * left_offset (an int), regardless of how many monitors are active.
+         */
+        if (width > GUAC_DISPLAY_MAX_WIDTH)
+            width = GUAC_DISPLAY_MAX_WIDTH;
+
+        if (height > GUAC_DISPLAY_MAX_HEIGHT)
+            height = GUAC_DISPLAY_MAX_HEIGHT;
+
+        /*
+         * The top offset comes from the client unchecked. Bound it to the
+         * largest displayable height so that normalizing the layout (which
+         * subtracts the smallest offset from every other) cannot overflow,
+         * and so that any monitor further away than that is refused by the
+         * combined-size check below rather than producing a huge layout.
+         */
+        if (top_offset > GUAC_DISPLAY_MAX_HEIGHT)
+            top_offset = GUAC_DISPLAY_MAX_HEIGHT;
+        else if (top_offset < -GUAC_DISPLAY_MAX_HEIGHT)
+            top_offset = -GUAC_DISPLAY_MAX_HEIGHT;
+
+        /* Keep the previous state, in case the new layout does not fit */
+        guac_spice_monitor previous = spice_client->monitors[x_position];
+        int previous_count = spice_client->monitors_count;
+
+        guac_spice_monitor* monitor = &spice_client->monitors[x_position];
+        monitor->width      = width;
+        monitor->height     = height;
+        monitor->top_offset = top_offset;
+
+        /* Grow the active monitor count if this request adds a new monitor */
+        if (x_position == spice_client->monitors_count)
+            spice_client->monitors_count = x_position + 1;
+
+        guac_spice_monitors_recalc_offsets(spice_client);
+
+        /*
+         * Refuse a request whose resulting layout would be larger than the
+         * surface guacd can display, keeping the layout as it was
+         */
+        if (!guac_spice_monitors_fit(spice_client)) {
+            spice_client->monitors[x_position] = previous;
+            spice_client->monitors_count = previous_count;
+            guac_spice_monitors_recalc_offsets(spice_client);
+            guac_client_log(client, GUAC_LOG_WARNING, "Ignoring request to "
+                    "size monitor %i to %ix%i: the combined monitor layout "
+                    "would exceed the largest supported display size of "
+                    "%ix%i.", x_position, width, height,
+                    GUAC_DISPLAY_MAX_WIDTH, GUAC_DISPLAY_MAX_HEIGHT);
+            return;
+        }
+
+    }
+
+    /*
+     * A non-positive size closes the secondary monitor at x_position, shifting
+     * any monitors to its right down to keep the layout contiguous. The
+     * primary monitor (index 0) cannot be closed.
+     */
+    else {
+
+        if (x_position <= 0 || x_position >= spice_client->monitors_count)
+            return;
+
+        for (int i = x_position; i < spice_client->monitors_count - 1; i++)
+            spice_client->monitors[i] = spice_client->monitors[i + 1];
+
+        spice_client->monitors_count--;
+
+    }
+
+    guac_spice_monitors_recalc_offsets(spice_client);
+
+    spice_client->resize_pending = 1;
     guac_spice_resize_try(client);
 
 }
@@ -548,22 +743,17 @@ int guac_spice_user_size_handler(guac_user* user, int width, int height,
     guac_client* client = user->client;
     guac_spice_client* spice_client = (guac_spice_client*) client->data;
 
-    /*
-     * Ignore if the main channel is not yet ready or the requested size is
-     * degenerate
-     */
-    if (spice_client->main_channel == NULL || width <= 0 || height <= 0)
+    /* Ignore if the main channel is not yet ready */
+    if (spice_client->main_channel == NULL)
         return 0;
 
-    /* Clamp client-supplied dimensions to the largest display guacd supports */
-    if (width > GUAC_DISPLAY_MAX_WIDTH)
-        width = GUAC_DISPLAY_MAX_WIDTH;
-
-    if (height > GUAC_DISPLAY_MAX_HEIGHT)
-        height = GUAC_DISPLAY_MAX_HEIGHT;
-
-    /* SPICE guests generally require the display width to be a multiple of 8 */
-    width &= ~0x7;
+    /*
+     * SPICE guests generally require the display width to be a multiple of 8. A
+     * non-positive size is a monitor-close request and is passed through
+     * unchanged.
+     */
+    if (width > 0)
+        width &= ~0x7;
 
     /*
      * Queue the resize on the SPICE event-loop thread; spice-gtk channel
@@ -575,6 +765,8 @@ int guac_spice_user_size_handler(guac_user* user, int width, int height,
     call->client = client;
     call->args[0] = (unsigned int) width;
     call->args[1] = (unsigned int) height;
+    call->args[2] = (unsigned int) x_position;
+    call->args[3] = (unsigned int) top_offset;
     guac_spice_defer_call(call);
 
     return 0;
