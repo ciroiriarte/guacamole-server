@@ -396,7 +396,7 @@ void guac_display_plan_apply(guac_display_plan* plan) {
                 int height = guac_rect_height(&op->src.layer_rect.rect);
 
                 /* If a protocol module has installed a decomposition
-                 * callback (currently the RDP multi-monitor handler) and
+                 * callback (such as a multi-monitor protocol module) and
                  * decides this particular default-layer copy must not be
                  * sent as a `copy` opcode, rewrite it as an IMG so the
                  * worker threads will re-encode the destination region

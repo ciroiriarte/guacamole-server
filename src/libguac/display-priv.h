@@ -835,8 +835,8 @@ struct guac_display {
      * re-encode and transmit the destination region as a fresh image
      * instead of a screen-to-screen copy.
      *
-     * Currently set by the RDP protocol module so that cross-monitor
-     * SCRBLT blits are decomposed server-side, sparing connected clients
+     * Set by multi-monitor protocol modules (such as SPICE) so that
+     * cross-monitor copies are decomposed server-side, sparing connected clients
      * from needing access to source pixels that aren't on their visible
      * canvas region. NULL by default — single-protocol consumers do not
      * pay any per-copy overhead.

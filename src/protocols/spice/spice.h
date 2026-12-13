@@ -29,6 +29,7 @@
 #include <guacamole/client.h>
 #include <guacamole/display.h>
 #include <guacamole/recording.h>
+#include <guacamole/rect.h>
 #include <guacamole/thread.h>
 #include <spice-client.h>
 
@@ -317,6 +318,29 @@ typedef struct guac_spice_client {
      * resize has been requested).
      */
     int monitors_count;
+
+    /**
+     * The monitor regions last published to the client in the
+     * "multimon-layout" parameter, in coordinates of the combined surface.
+     * Each browser window holds only its own region of the default layer, so
+     * these are the regions that a copy within the default layer must not
+     * cross. Only the first published_monitors_count entries are valid.
+     * Guarded by layout_lock.
+     */
+    guac_rect published_monitors[GUAC_SPICE_MAX_MONITORS];
+
+    /**
+     * The number of valid entries in published_monitors. Guarded by
+     * layout_lock.
+     */
+    int published_monitors_count;
+
+    /**
+     * Lock which guards published_monitors and published_monitors_count,
+     * which are written on the SPICE event-loop thread and read by the
+     * guac_display flush.
+     */
+    pthread_mutex_t layout_lock;
 
     /**
      * The number of monitors last pushed to the guest via a monitors config.

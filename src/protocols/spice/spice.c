@@ -20,6 +20,7 @@
 #include "argv.h"
 #include "channels.h"
 #include "client.h"
+#include "display.h"
 #include "log.h"
 #include "settings.h"
 #include "spice.h"
@@ -423,6 +424,15 @@ void* guac_spice_client_thread(void* data) {
      * surface.
      */
     spice_client->display = guac_display_alloc(client);
+
+    /*
+     * Each browser window of a multi-monitor connection holds only its own
+     * monitor's region of the default layer, so copies between regions
+     * must be sent as images
+     */
+    if (settings->max_secondary_monitors > 0)
+        guac_display_set_should_decompose_copy_handler(spice_client->display,
+                guac_spice_display_should_decompose_copy, spice_client);
 
     if (!settings->read_only)
         guac_display_set_cursor(spice_client->display,

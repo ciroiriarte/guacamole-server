@@ -113,6 +113,7 @@ int guac_client_init(guac_client* client) {
 
     /* Init surface metadata lock */
     pthread_mutex_init(&spice_client->surface_lock, NULL);
+    pthread_mutex_init(&spice_client->layout_lock, NULL);
 
     /* Init outbound message lock and keyboard state lock */
     pthread_mutex_init(&spice_client->message_lock, NULL);
@@ -222,6 +223,7 @@ int guac_spice_client_free_handler(guac_client* client) {
 
     /* Clean up locks */
     pthread_mutex_destroy(&spice_client->surface_lock);
+    pthread_mutex_destroy(&spice_client->layout_lock);
     pthread_mutex_destroy(&spice_client->message_lock);
     pthread_rwlock_destroy(&spice_client->keyboard_lock);
     pthread_mutex_destroy(&spice_client->defer_lock);

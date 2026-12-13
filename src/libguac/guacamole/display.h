@@ -251,7 +251,7 @@ void guac_display_free(guac_display* display);
  * Callback that decides whether a particular default-layer copy operation
  * (a Guacamole protocol `copy` opcode within the default layer) should be
  * transmitted as a fresh encoded image instead of a screen-to-screen
- * copy. This exists primarily so multi-monitor protocols (currently RDP)
+ * copy. This exists primarily so multi-monitor protocols (such as SPICE)
  * can detect when a source-to-destination blit crosses between monitor
  * regions — a case the connected client cannot represent as a `copy`
  * when each browser window's canvas is clipped per-monitor.
@@ -259,7 +259,7 @@ void guac_display_free(guac_display* display);
  * Thread safety: the callback is invoked from the libguac display flush
  * thread, which is distinct from any protocol-specific input thread. If
  * the callback consults state that may be mutated concurrently (e.g.
- * monitor topology in the RDP case), it is responsible for acquiring
+ * the monitor layout), it is responsible for acquiring
  * the appropriate protocol-side lock. Even with locking, the verdict
  * returned by the callback reflects a single point-in-time snapshot:
  * if the underlying state changes immediately after the callback
