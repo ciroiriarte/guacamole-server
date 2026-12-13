@@ -129,6 +129,9 @@ static void guac_spice_display_send_monitor_layout(guac_client* client,
     int pos = 0;
     int written = 0;
 
+    /* The regions being published, for guac_spice_display_should_decompose_copy() */
+    guac_rect published[GUAC_SPICE_MAX_MONITORS];
+
     json[pos++] = '{';
 
     /*
@@ -179,11 +182,15 @@ static void guac_spice_display_send_monitor_layout(guac_client* client,
             if (width <= 0 || height <= 0)
                 continue;
 
+            if (written >= GUAC_SPICE_MAX_MONITORS)
+                break;
+
             int next = guac_spice_layout_append(json, pos, sizeof(json),
                     written, (int) config->id, left, top, width, height);
             if (next < 0)
                 break;
 
+            guac_rect_init(&published[written], left, top, width, height);
             pos = next;
             written++;
 
@@ -213,6 +220,8 @@ static void guac_spice_display_send_monitor_layout(guac_client* client,
             if (next < 0)
                 break;
 
+            guac_rect_init(&published[written], monitor->left_offset,
+                    monitor->top_offset, monitor->width, monitor->height);
             pos = next;
             written++;
 
@@ -232,6 +241,16 @@ static void guac_spice_display_send_monitor_layout(guac_client* client,
         pos = (int) sizeof(json) - 2;
     json[pos++] = '}';
     json[pos] = '\0';
+
+    /*
+     * Record the regions before publishing them, so that no copy crossing
+     * them is sent once the client may already be cropping by them
+     */
+    pthread_mutex_lock(&spice_client->layout_lock);
+    memcpy(spice_client->published_monitors, published,
+            sizeof(guac_rect) * written);
+    spice_client->published_monitors_count = written;
+    pthread_mutex_unlock(&spice_client->layout_lock);
 
     /* Set the layout parameter on the default layer (layer 0) */
     guac_protocol_send_set(client->socket, GUAC_DEFAULT_LAYER,
@@ -531,5 +550,92 @@ void guac_spice_display_channel_connect(guac_client* client,
      */
     g_signal_connect(channel, "notify::monitors",
             G_CALLBACK(guac_spice_display_monitors_updated), client);
+
+}
+
+/**
+ * Returns the index of the first of the given monitor regions containing the
+ * given point, or -1 if no region contains it.
+ *
+ * @param monitors
+ *     The monitor regions to search.
+ *
+ * @param count
+ *     The number of monitor regions.
+ *
+ * @param x
+ *     The X coordinate of the point.
+ *
+ * @param y
+ *     The Y coordinate of the point.
+ *
+ * @return
+ *     The index of the region containing the point, or -1 if none does.
+ */
+static int guac_spice_monitor_at(const guac_rect* monitors, int count,
+        int x, int y) {
+
+    for (int i = 0; i < count; i++) {
+        const guac_rect* m = &monitors[i];
+        if (x >= m->left && x < m->right && y >= m->top && y < m->bottom)
+            return i;
+    }
+
+    return -1;
+
+}
+
+bool guac_spice_display_should_decompose_copy(void* closure,
+        int src_x, int src_y, int width, int height, int dst_x, int dst_y) {
+
+    guac_spice_client* spice_client = (guac_spice_client*) closure;
+
+    /*
+     * This is called from the guac_display flush while libguac holds its
+     * own locks, so it must not block. Sending the region as an image is
+     * always correct, so do that if the layout is being updated.
+     */
+    if (pthread_mutex_trylock(&spice_client->layout_lock) != 0)
+        return true;
+
+    int count = spice_client->published_monitors_count;
+
+    /* With a single monitor, every window holds the whole default layer */
+    if (count <= 1) {
+        pthread_mutex_unlock(&spice_client->layout_lock);
+        return false;
+    }
+
+    /*
+     * The copy can stay a copy only if all corners of its source and of its
+     * destination are within the same monitor region (the regions are
+     * rectangles, so containing the corners means containing the whole)
+     */
+    int right = width > 0 ? width - 1 : 0;
+    int bottom = height > 0 ? height - 1 : 0;
+
+    const int corners[8][2] = {
+        { src_x,         src_y          },
+        { src_x + right, src_y          },
+        { src_x,         src_y + bottom },
+        { src_x + right, src_y + bottom },
+        { dst_x,         dst_y          },
+        { dst_x + right, dst_y          },
+        { dst_x,         dst_y + bottom },
+        { dst_x + right, dst_y + bottom }
+    };
+
+    int first = guac_spice_monitor_at(spice_client->published_monitors,
+            count, corners[0][0], corners[0][1]);
+
+    bool decompose = (first < 0);
+    for (int i = 1; i < 8 && !decompose; i++) {
+        if (guac_spice_monitor_at(spice_client->published_monitors, count,
+                    corners[i][0], corners[i][1]) != first)
+            decompose = true;
+    }
+
+    pthread_mutex_unlock(&spice_client->layout_lock);
+    return decompose;
 
 }

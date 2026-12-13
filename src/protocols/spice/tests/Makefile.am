@@ -38,12 +38,15 @@ TESTS = $(check_PROGRAMS)
 test_spice_SOURCES = \
     channels/folder.c \
     channels/path.c \
+    display/decompose.c \
     keymap/find.c
 
 test_spice_CFLAGS =                \
     -Werror -Wall -pedantic        \
     @LIBGUAC_CLIENT_SPICE_INCLUDE@ \
     @LIBGUAC_INCLUDE@              \
+    @COMMON_INCLUDE@               \
+    @COMMON_SSH_INCLUDE@           \
     @SPICE_CFLAGS@
 
 test_spice_LDADD =               \
