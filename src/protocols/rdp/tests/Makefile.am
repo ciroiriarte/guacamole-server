@@ -37,6 +37,7 @@ TESTS = $(check_PROGRAMS)
 
 test_rdp_SOURCES =                \
     disp/arrange_monitors.c       \
+    disp/set_size.c               \
     disp/should_decompose_copy.c  \
     disp/update_size.c            \
     fs/basename.c                 \

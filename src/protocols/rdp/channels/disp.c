@@ -502,19 +502,20 @@ static bool guac_rdp_disp_store_size(guac_rdp_disp* disp,
         const guac_rdp_settings* settings, int width, int height,
         int x_position, int top_offset, int left_offset) {
 
-    int min_monitors_requested = x_position + 1;
-
-    /* Add one to account for the primary monitor */
-    int max_monitors = settings->max_secondary_monitors + 1;
-
     /* Ignore invalid requests :
      * - Invalid monitor index.
-     * - Too many monitors requested.
+     * - Too many monitors requested (the primary monitor is index 0, and is
+     *   not one of the secondary monitors).
      * - Missing intermediate monitor(s).
+     *
+     * The index is sent by the client and may be any integer, so it must be
+     * checked before it is used in any calculation that may overflow.
      */
-    if (x_position < 0 || max_monitors < min_monitors_requested
-            || disp->monitors_count + 1 < min_monitors_requested)
+    if (x_position < 0 || x_position > settings->max_secondary_monitors
+            || x_position > disp->monitors_count)
         return false;
+
+    int min_monitors_requested = x_position + 1;
 
     guac_rect resize = {
         .left = 0,
