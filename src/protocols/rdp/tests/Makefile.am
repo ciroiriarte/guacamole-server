@@ -36,7 +36,9 @@ check_PROGRAMS = test_rdp
 TESTS = $(check_PROGRAMS)
 
 test_rdp_SOURCES =                \
+    disp/arrange_monitors.c       \
     disp/should_decompose_copy.c  \
+    disp/update_size.c            \
     fs/basename.c                 \
     fs/normalize_path.c
 
@@ -44,6 +46,8 @@ test_rdp_SOURCES =                \
 # with both -pedantic and -Werror
 test_rdp_CFLAGS =                \
     -Werror -Wall                \
+    @COMMON_INCLUDE@             \
+    @COMMON_SSH_INCLUDE@         \
     @LIBGUAC_CLIENT_RDP_INCLUDE@ \
     @LIBGUAC_INCLUDE@            \
     @RDP_CFLAGS@
@@ -51,7 +55,8 @@ test_rdp_CFLAGS =                \
 test_rdp_LDADD =               \
     @CUNIT_LIBS@               \
     @LIBGUAC_CLIENT_RDP_LTLIB@ \
-    @LIBGUAC_LTLIB@
+    @LIBGUAC_LTLIB@            \
+    @RDP_LIBS@
 
 #
 # Autogenerate test runner
