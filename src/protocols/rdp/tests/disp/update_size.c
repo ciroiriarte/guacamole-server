@@ -356,7 +356,7 @@ void test_disp__publish_same_size(void) {
 
 /**
  * Verifies that a layout which could not be sent to the RDP server is neither
- * published nor taken as the layout of the desktop.
+ * published nor taken as the layout of the desktop, and that it is sent again.
  */
 void test_disp__publish_not_sent(void) {
 
@@ -380,6 +380,18 @@ void test_disp__publish_not_sent(void) {
     /* A resize of the desktop publishes what the RDP server was sent */
     guac_rdp_disp_desktop_resized(test->rdp_client.disp, SIZE * 2, SIZE);
     CU_ASSERT_EQUAL(test->rdp_client.disp->published_monitors[0].left, 0);
+
+    /* The layout is not sent again too soon ... */
+    guac_rdp_disp_update_size(test->rdp_client.disp, &test->settings,
+            &test->rdp_inst);
+    CU_ASSERT_EQUAL(layouts_sent, 2);
+
+    /* ... but is once enough time has passed, without any further request */
+    test->rdp_client.disp->last_request = 0;
+    guac_rdp_disp_update_size(test->rdp_client.disp, &test->settings,
+            &test->rdp_inst);
+    CU_ASSERT_EQUAL(layouts_sent, 3);
+    CU_ASSERT_EQUAL(test->rdp_client.disp->published_monitors[0].left, SIZE);
 
     disp_test_free(test);
 

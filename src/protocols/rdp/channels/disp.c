@@ -77,6 +77,7 @@ guac_rdp_disp* guac_rdp_disp_alloc(guac_client* client) {
     disp->desktop_height = 0;
     disp->windows_changed = false;
     disp->sent_windows_changed = false;
+    disp->send_failed = false;
 
     /* No layout has been published to the client */
     disp->published_monitors = NULL;
@@ -766,18 +767,25 @@ void guac_rdp_disp_update_size(guac_rdp_disp* disp,
     /* The RDP server still has the previous layout if nothing was sent */
     if (status != CHANNEL_RC_OK) {
 
+        /* Try again once another update may be sent */
+        disp->resize_needed = true;
         disp->windows_changed = disp->windows_changed || windows_changed;
+
+        /* Warn only once if sending keeps failing */
+        guac_client_log_level level = disp->send_failed ? GUAC_LOG_DEBUG : GUAC_LOG_WARNING;
+        disp->send_failed = true;
 
         pthread_mutex_unlock(&disp->lock);
         pthread_mutex_unlock(&(rdp_client->message_lock));
 
         guac_mem_free(sending);
-        guac_client_log(disp->client, GUAC_LOG_WARNING, "Display update "
+        guac_client_log(disp->client, level, "Display update "
                 "could not be sent (error %u).", (unsigned int) status);
         return;
 
     }
 
+    disp->send_failed = false;
     guac_mem_free(disp->sent_monitors);
     disp->sent_monitors = sending;
     disp->sent_monitors_count = monitors_count;

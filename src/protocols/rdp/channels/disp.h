@@ -192,6 +192,11 @@ typedef struct guac_rdp_disp {
     bool sent_windows_changed;
 
     /**
+     * Whether the last attempt to send a layout to the RDP server failed.
+     */
+    bool send_failed;
+
+    /**
      * The width of the remote desktop as last reported by the RDP server, in
      * pixels, or 0 if the RDP server has not resized the desktop.
      */
