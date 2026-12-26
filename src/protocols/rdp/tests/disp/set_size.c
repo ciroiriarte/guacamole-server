@@ -18,11 +18,13 @@
  */
 
 #include "channels/disp.h"
+#include "input.h"
 #include "rdp.h"
 #include "settings.h"
 
 #include <CUnit/CUnit.h>
 #include <guacamole/client.h>
+#include <guacamole/user.h>
 
 #include <limits.h>
 #include <string.h>
@@ -123,6 +125,40 @@ void test_disp__set_size_invalid_index(void) {
         CU_ASSERT_EQUAL(disp->monitors[0].requested_height, 768);
 
     }
+
+    guac_rdp_disp_free(disp);
+
+}
+
+/**
+ * Verifies that sizes sent by the client are converted to the resolution of
+ * the remote display, and that sizes which are too large to be converted
+ * without overflowing are reduced to the maximum size of a monitor.
+ */
+void test_disp__set_size_scaled(void) {
+
+    guac_rdp_settings settings;
+    memset(&settings, 0, sizeof(settings));
+    settings.max_secondary_monitors = MAX_SECONDARY;
+    settings.resolution = 96;
+
+    guac_rdp_disp* disp = alloc_disconnected();
+    guac_rdp_client* rdp_client = (guac_rdp_client*) disp->client->data;
+    rdp_client->settings = &settings;
+
+    guac_user user;
+    memset(&user, 0, sizeof(user));
+    user.client = disp->client;
+    user.info.optimal_resolution = 192;
+
+    guac_rdp_user_size_handler(&user, 2048, 1536, 0, 0, INT_MIN);
+    CU_ASSERT_EQUAL(disp->monitors_count, 1);
+    CU_ASSERT_EQUAL(disp->monitors[0].requested_width, 1024);
+    CU_ASSERT_EQUAL(disp->monitors[0].requested_height, 768);
+
+    guac_rdp_user_size_handler(&user, INT_MAX, INT_MAX, 0, 0, INT_MIN);
+    CU_ASSERT_EQUAL(disp->monitors[0].requested_width, GUAC_RDP_DISP_MAX_SIZE);
+    CU_ASSERT_EQUAL(disp->monitors[0].requested_height, GUAC_RDP_DISP_MAX_SIZE);
 
     guac_rdp_disp_free(disp);
 

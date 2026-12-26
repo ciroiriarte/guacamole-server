@@ -119,9 +119,12 @@ int guac_rdp_user_size_handler(guac_user* user, int width, int height,
     if (optimal_resolution <= 0)
         optimal_resolution = GUAC_RDP_DEFAULT_CLIENT_RESOLUTION;
 
-    /* Convert client pixels to remote pixels */
-    width  = width  * settings->resolution / optimal_resolution;
-    height = height * settings->resolution / optimal_resolution;
+    /* Convert client pixels to remote pixels. All values are sent by the client
+     * and may be any integer, so they must be limited before being scaled. */
+    width = guac_rdp_disp_scale_offset(width,
+            settings->resolution, optimal_resolution);
+    height = guac_rdp_disp_scale_offset(height,
+            settings->resolution, optimal_resolution);
     top_offset = guac_rdp_disp_scale_offset(top_offset,
             settings->resolution, optimal_resolution);
 

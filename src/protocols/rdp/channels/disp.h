@@ -325,13 +325,13 @@ void guac_rdp_disp_set_size(guac_rdp_disp* disp, guac_rdp_settings* settings,
         int top_offset, int left_offset);
 
 /**
- * Converts an offset between monitors from client pixels to remote pixels,
- * limiting both the given offset and the result to GUAC_RDP_DISP_MAX_OFFSET in
- * either direction. If either resolution is not positive, the offset is not
- * converted.
+ * Converts an offset between monitors, or the width or height of a monitor,
+ * from client pixels to remote pixels, limiting both the given value and the
+ * result to GUAC_RDP_DISP_MAX_OFFSET in either direction. If either resolution
+ * is not positive, the value is not converted.
  *
  * @param offset
- *     The offset to convert, in client pixels.
+ *     The offset, width or height to convert, in client pixels.
  *
  * @param resolution
  *     The resolution of the remote display, in DPI.
@@ -340,7 +340,7 @@ void guac_rdp_disp_set_size(guac_rdp_disp* disp, guac_rdp_settings* settings,
  *     The resolution of the client display, in DPI.
  *
  * @return
- *     The equivalent offset in remote pixels.
+ *     The equivalent value in remote pixels.
  */
 int guac_rdp_disp_scale_offset(int offset, int resolution,
         int optimal_resolution);
