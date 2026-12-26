@@ -33,6 +33,7 @@
 #include <guacamole/rwlock.h>
 #include <guacamole/user.h>
 
+#include <limits.h>
 #include <stdlib.h>
 
 int guac_rdp_user_mouse_handler(guac_user* user, int x, int y, int mask) {
@@ -99,21 +100,39 @@ int guac_rdp_user_key_handler(guac_user* user, int keysym, int pressed) {
 
 }
 
+/**
+ * The resolution assumed for a client which did not provide a valid resolution,
+ * in DPI.
+ */
+#define GUAC_RDP_DEFAULT_CLIENT_RESOLUTION 96
+
 int guac_rdp_user_size_handler(guac_user* user, int width, int height,
-        int x_position, int top_offset) {
+        int x_position, int top_offset, int left_offset) {
 
     guac_client* client = user->client;
     guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
     guac_rdp_settings* settings = rdp_client->settings;
     freerdp* rdp_inst = rdp_client->rdp_inst;
 
+    /* The resolution is provided by the client and is not necessarily valid */
+    int optimal_resolution = user->info.optimal_resolution;
+    if (optimal_resolution <= 0)
+        optimal_resolution = GUAC_RDP_DEFAULT_CLIENT_RESOLUTION;
+
     /* Convert client pixels to remote pixels */
-    width  = width  * settings->resolution / user->info.optimal_resolution;
-    height = height * settings->resolution / user->info.optimal_resolution;
+    width  = width  * settings->resolution / optimal_resolution;
+    height = height * settings->resolution / optimal_resolution;
+    top_offset = guac_rdp_disp_scale_offset(top_offset,
+            settings->resolution, optimal_resolution);
+
+    /* The left offset is INT_MIN if the client did not provide one */
+    if (left_offset != INT_MIN)
+        left_offset = guac_rdp_disp_scale_offset(left_offset,
+                settings->resolution, optimal_resolution);
 
     /* Send display update */
     guac_rdp_disp_set_size(rdp_client->disp, settings, rdp_inst, width, height,
-            x_position, top_offset);
+            x_position, top_offset, left_offset);
 
     return 0;
 
