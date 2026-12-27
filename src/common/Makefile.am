@@ -42,6 +42,7 @@ noinst_HEADERS =            \
     common/iconv.h          \
     common/json.h           \
     common/list.h           \
+    common/monitor.h        \
     common/pointer_cursor.h \
     common/rect.h           \
     common/string.h         \
@@ -57,6 +58,7 @@ libguac_common_la_SOURCES = \
     iconv.c                 \
     json.c                  \
     list.c                  \
+    monitor.c               \
     pointer_cursor.c        \
     rect.c                  \
     string.c                \
