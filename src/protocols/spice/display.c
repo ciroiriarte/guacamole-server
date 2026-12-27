@@ -29,8 +29,10 @@
 #include <guacamole/socket.h>
 #include <spice-client.h>
 
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /**
@@ -99,9 +101,13 @@ static int guac_spice_layout_append(char* json, int pos, int size,
  * @param channel
  *     The SPICE display channel whose guest monitor configuration should be
  *     published.
+ *
+ * @param resend
+ *     Whether the contents of the display must be sent again even if the
+ *     layout has not changed since it was last published.
  */
 static void guac_spice_display_send_monitor_layout(guac_client* client,
-        SpiceChannel* channel) {
+        SpiceChannel* channel, bool resend) {
 
     guac_spice_client* spice_client = (guac_spice_client*) client->data;
 
@@ -131,6 +137,9 @@ static void guac_spice_display_send_monitor_layout(guac_client* client,
 
     /* The regions being published, for guac_spice_display_should_decompose_copy() */
     guac_rect published[GUAC_SPICE_MAX_MONITORS];
+
+    /* The SPICE display ID of each of those regions */
+    int published_ids[GUAC_SPICE_MAX_MONITORS];
 
     json[pos++] = '{';
 
@@ -191,6 +200,7 @@ static void guac_spice_display_send_monitor_layout(guac_client* client,
                 break;
 
             guac_rect_init(&published[written], left, top, width, height);
+            published_ids[written] = (int) config->id;
             pos = next;
             written++;
 
@@ -222,6 +232,7 @@ static void guac_spice_display_send_monitor_layout(guac_client* client,
 
             guac_rect_init(&published[written], monitor->left_offset,
                     monitor->top_offset, monitor->width, monitor->height);
+            published_ids[written] = i;
             pos = next;
             written++;
 
@@ -246,11 +257,8 @@ static void guac_spice_display_send_monitor_layout(guac_client* client,
      * Record the regions before publishing them, so that no copy crossing
      * them is sent once the client may already be cropping by them
      */
-    pthread_mutex_lock(&spice_client->layout_lock);
-    memcpy(spice_client->published_monitors, published,
-            sizeof(guac_rect) * written);
-    spice_client->published_monitors_count = written;
-    pthread_mutex_unlock(&spice_client->layout_lock);
+    bool moved = guac_spice_display_set_published_monitors(spice_client,
+            published, published_ids, written);
 
     /* Set the layout parameter on the default layer (layer 0) */
     guac_protocol_send_set(client->socket, GUAC_DEFAULT_LAYER,
@@ -262,6 +270,22 @@ static void guac_spice_display_send_monitor_layout(guac_client* client,
             from_guest ? "guest-actual" : "client-requested",
             written, json);
 
+    /*
+     * Windows keep whatever they had already drawn when their region changes,
+     * and unchanged parts of the display are not normally sent again. This
+     * must follow the layout, such that it is drawn using that layout.
+     */
+    if (moved || resend) {
+        guac_display_resend_default_layer(spice_client->display);
+        guac_display_render_thread_notify_modified(spice_client->render_thread);
+    }
+
+}
+
+void guac_spice_display_resend(guac_client* client) {
+    guac_spice_client* spice_client = (guac_spice_client*) client->data;
+    guac_spice_display_send_monitor_layout(client,
+            spice_client->display_channel, true);
 }
 
 /**
@@ -347,9 +371,10 @@ static void guac_spice_display_primary_create(SpiceChannel* channel,
 
     /*
      * Inform any multi-monitor client of the layout of the (now resized)
-     * combined framebuffer so it can split it into per-monitor windows
+     * combined framebuffer so it can split it into per-monitor windows. Windows
+     * may have been opened while there was no surface, so always send all of it.
      */
-    guac_spice_display_send_monitor_layout(client, channel);
+    guac_spice_display_send_monitor_layout(client, channel, true);
 
 }
 
@@ -525,7 +550,7 @@ static void guac_spice_display_monitors_updated(SpiceChannel* channel,
         GParamSpec* pspec, gpointer data) {
 
     guac_client* client = (guac_client*) data;
-    guac_spice_display_send_monitor_layout(client, channel);
+    guac_spice_display_send_monitor_layout(client, channel, false);
 
 }
 
@@ -550,6 +575,76 @@ void guac_spice_display_channel_connect(guac_client* client,
      */
     g_signal_connect(channel, "notify::monitors",
             G_CALLBACK(guac_spice_display_monitors_updated), client);
+
+}
+
+bool guac_spice_display_set_published_monitors(guac_spice_client* spice_client,
+        const guac_rect* monitors, const int* ids, int count) {
+
+    pthread_mutex_lock(&spice_client->layout_lock);
+
+    bool changed = count != spice_client->published_monitors_count;
+
+    for (int i = 0; i < count && !changed; i++) {
+        const guac_rect* previous = &spice_client->published_monitors[i];
+        changed = ids[i] != spice_client->published_monitor_ids[i]
+            || monitors[i].left != previous->left
+            || monitors[i].top != previous->top
+            || monitors[i].right != previous->right
+            || monitors[i].bottom != previous->bottom;
+    }
+
+    memcpy(spice_client->published_monitors, monitors, sizeof(guac_rect) * count);
+    memcpy(spice_client->published_monitor_ids, ids, sizeof(int) * count);
+    spice_client->published_monitors_count = count;
+
+    pthread_mutex_unlock(&spice_client->layout_lock);
+
+    /*
+     * This includes changes to the only monitor, as the guest may report it at
+     * its previous position for a moment after other monitors were removed
+     */
+    return changed;
+
+}
+
+int guac_spice_display_locate_pointer(guac_spice_client* spice_client,
+        int* x, int* y) {
+
+    pthread_mutex_lock(&spice_client->layout_lock);
+
+    int id = 0;
+    int new_x = *x, new_y = *y;
+    long long best_distance = LLONG_MAX;
+
+    for (int i = 0; i < spice_client->published_monitors_count; i++) {
+
+        const guac_rect* monitor = &spice_client->published_monitors[i];
+
+        /* The position within this monitor that is closest to that given */
+        int inside_x = *x < monitor->left ? monitor->left
+            : (*x >= monitor->right ? monitor->right - 1 : *x);
+        int inside_y = *y < monitor->top ? monitor->top
+            : (*y >= monitor->bottom ? monitor->bottom - 1 : *y);
+
+        long long x_distance = llabs((long long) *x - inside_x);
+        long long y_distance = llabs((long long) *y - inside_y);
+        long long distance = x_distance + y_distance;
+
+        if (distance < best_distance) {
+            best_distance = distance;
+            id = spice_client->published_monitor_ids[i];
+            new_x = inside_x - monitor->left;
+            new_y = inside_y - monitor->top;
+        }
+
+    }
+
+    pthread_mutex_unlock(&spice_client->layout_lock);
+
+    *x = new_x;
+    *y = new_y;
+    return id;
 
 }
 

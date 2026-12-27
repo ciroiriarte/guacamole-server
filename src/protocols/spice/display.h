@@ -20,7 +20,10 @@
 #ifndef GUAC_SPICE_DISPLAY_H
 #define GUAC_SPICE_DISPLAY_H
 
+#include "spice.h"
+
 #include <guacamole/client.h>
+#include <guacamole/rect.h>
 #include <stdbool.h>
 #include <spice-client.h>
 
@@ -37,6 +40,62 @@
  */
 void guac_spice_display_channel_connect(guac_client* client,
         SpiceChannel* channel);
+
+/**
+ * Sends the current monitor layout and the entire contents of the display to
+ * the client again, even if neither has changed. Must be called on the SPICE
+ * event-loop thread.
+ *
+ * @param client
+ *     The guac_client associated with the SPICE connection.
+ */
+void guac_spice_display_resend(guac_client* client);
+
+/**
+ * Records the regions of the monitors that are about to be published to the
+ * client.
+ *
+ * @param spice_client
+ *     The SPICE client whose monitor layout is being published.
+ *
+ * @param monitors
+ *     The region of each monitor within the combined display.
+ *
+ * @param ids
+ *     The SPICE display ID of each monitor.
+ *
+ * @param count
+ *     The number of monitors, at most GUAC_SPICE_MAX_MONITORS.
+ *
+ * @return
+ *     true if browser windows may now lack part of their region, such that the
+ *     entire display must be sent again, false otherwise.
+ */
+bool guac_spice_display_set_published_monitors(guac_spice_client* spice_client,
+        const guac_rect* monitors, const int* ids, int count);
+
+/**
+ * Converts a position within the combined display to a position within one of
+ * the monitors last published to the client, which is the form expected by the
+ * SPICE guest agent. A position outside all monitors is moved to the closest
+ * position within one. If no layout has been published, the position is not
+ * changed.
+ *
+ * @param spice_client
+ *     The SPICE client whose monitor layout should be used.
+ *
+ * @param x
+ *     The X coordinate to convert.
+ *
+ * @param y
+ *     The Y coordinate to convert.
+ *
+ * @return
+ *     The SPICE display ID of the monitor that the converted position is
+ *     relative to.
+ */
+int guac_spice_display_locate_pointer(guac_spice_client* spice_client,
+        int* x, int* y);
 
 /**
  * Decides whether a copy within the default layer must be sent as an image

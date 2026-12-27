@@ -38,6 +38,7 @@ TESTS = $(check_PROGRAMS)
 test_spice_SOURCES = \
     channels/folder.c \
     channels/path.c \
+    display/arrange.c \
     display/decompose.c \
     keymap/find.c
 

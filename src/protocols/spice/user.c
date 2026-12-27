@@ -99,6 +99,8 @@ int guac_spice_user_join_handler(guac_user* user, int argc, char** argv) {
                 primary->width = width;
                 primary->height = height;
                 primary->x_position = 0;
+                primary->requested_top = 0;
+                primary->requested_left = 0;
                 primary->top_offset = 0;
                 primary->left_offset = 0;
                 spice_client->monitors_count = 1;

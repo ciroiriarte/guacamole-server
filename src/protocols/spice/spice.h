@@ -72,9 +72,8 @@
 
 /**
  * The size and position of a single SPICE monitor (head) within the combined
- * display. Monitors are tiled left-to-right; left_offset is derived from the
- * widths of the monitors to the left, while top_offset is provided by the
- * client to allow vertical shifting.
+ * display. The client requests positions relative to the primary monitor, from
+ * which guac_spice_arrange_monitors() derives the positions sent to the guest.
  */
 typedef struct guac_spice_monitor {
 
@@ -95,14 +94,27 @@ typedef struct guac_spice_monitor {
     int x_position;
 
     /**
+     * The offset of the top of this monitor from the top of the primary
+     * monitor as requested by the client, in pixels.
+     */
+    int requested_top;
+
+    /**
+     * The offset of the left side of this monitor from the left side of the
+     * primary monitor as requested by the client, in pixels, or INT_MIN if the
+     * client did not provide one.
+     */
+    int requested_left;
+
+    /**
      * The offset of this monitor from the top of the combined display, in
-     * pixels.
+     * pixels, as assigned by guac_spice_arrange_monitors(). Never negative.
      */
     int top_offset;
 
     /**
      * The offset of this monitor from the left of the combined display, in
-     * pixels: the sum of the widths of all monitors to its left.
+     * pixels, as assigned by guac_spice_arrange_monitors(). Never negative.
      */
     int left_offset;
 
@@ -294,6 +306,13 @@ typedef struct guac_spice_client {
     int resize_agent_ready;
 
     /**
+     * Whether the SPICE guest agent is connected. If so, the SPICE server lets
+     * the agent move the pointer. Accessed only on the SPICE event-loop
+     * thread.
+     */
+    bool agent_connected;
+
+    /**
      * Non-zero if the SPICE display channel currently has a primary surface,
      * such that a monitors config sent to the guest will take effect, zero
      * otherwise.
@@ -307,9 +326,8 @@ typedef struct guac_spice_client {
     int resize_pending;
 
     /**
-     * The monitors (heads) currently requested by the client, tiled
-     * left-to-right. monitors[0] is the primary monitor. Only the first
-     * monitors_count entries are valid.
+     * The monitors (heads) currently requested by the client. monitors[0] is
+     * the primary monitor. Only the first monitors_count entries are valid.
      */
     guac_spice_monitor monitors[GUAC_SPICE_MAX_MONITORS];
 
@@ -318,6 +336,14 @@ typedef struct guac_spice_client {
      * resize has been requested).
      */
     int monitors_count;
+
+    /**
+     * Whether the client has opened or closed any browser window (monitor)
+     * since the layout was last sent to the guest. A window which has taken
+     * the place of another has not been sent the contents of its region, even
+     * if that region is the same.
+     */
+    bool windows_changed;
 
     /**
      * The monitor regions last published to the client in the
@@ -330,14 +356,20 @@ typedef struct guac_spice_client {
     guac_rect published_monitors[GUAC_SPICE_MAX_MONITORS];
 
     /**
+     * The SPICE display ID of each of the published_monitors. This is not
+     * necessarily the same as its index. Guarded by layout_lock.
+     */
+    int published_monitor_ids[GUAC_SPICE_MAX_MONITORS];
+
+    /**
      * The number of valid entries in published_monitors. Guarded by
      * layout_lock.
      */
     int published_monitors_count;
 
     /**
-     * Lock which guards published_monitors and published_monitors_count,
-     * which are written on the SPICE event-loop thread and read by the
+     * Lock which guards published_monitors, published_monitor_ids and
+     * published_monitors_count, which are written on the SPICE event-loop thread and read by the
      * guac_display flush.
      */
     pthread_mutex_t layout_lock;

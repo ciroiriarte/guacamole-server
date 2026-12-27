@@ -20,6 +20,8 @@
 #ifndef GUAC_SPICE_INPUT_H
 #define GUAC_SPICE_INPUT_H
 
+#include "spice.h"
+
 #include <guacamole/user.h>
 #include <spice-client.h>
 
@@ -60,6 +62,18 @@ guac_user_size_handler guac_spice_user_size_handler;
  *     The guac_client associated with the SPICE connection.
  */
 void guac_spice_resize_try(guac_client* client);
+
+/**
+ * Assigns the x_position, top_offset and left_offset of each monitor requested
+ * by the client, such that no monitors overlap and each touches another. The
+ * arrangement is as close as possible to the requested positions, which are
+ * those of browser windows. Must be called whenever the monitors change, on the
+ * SPICE event-loop thread.
+ *
+ * @param spice_client
+ *     The SPICE client whose monitors should be arranged.
+ */
+void guac_spice_arrange_monitors(guac_spice_client* spice_client);
 
 /**
  * Signal handler for the SPICE main channel "notify::agent-connected" event.
