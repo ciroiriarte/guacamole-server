@@ -966,14 +966,16 @@ static int guac_rdp_handle_connection(guac_client* client) {
         } while (!connection_closing &&
                 (wait_result = rdp_guac_client_wait_for_events(client, 0)) > 0);
 
-        /* Notify display of any changes to the GDI that may have occurred
-         * while handling events/messages (the flag is cleared first, such that
-         * a change made by another thread in the meantime is not lost) */
-        if (guac_rdp_gdi_clear_modified(rdp_client))
-            guac_display_render_thread_notify_modified(rdp_client->render_thread);
-
         /* Handle any input events that have been received */
         guac_rdp_handle_input_events(rdp_client);
+
+        /* Notify display of any changes to the GDI that may have occurred
+         * while handling events/messages (the flag is cleared first, such that
+         * a change made by another thread in the meantime is not lost). This must
+         * follow the handling of input events, which resets the event that
+         * other threads use to report such changes. */
+        if (guac_rdp_gdi_clear_modified(rdp_client))
+            guac_display_render_thread_notify_modified(rdp_client->render_thread);
 
         /* Close connection cleanly if server is disconnecting */
         if (connection_closing)
