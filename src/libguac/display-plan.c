@@ -160,28 +160,40 @@ guac_display_plan* PFW_LFR_guac_display_plan_create(guac_display* display) {
             continue;
         }
 
-        /* Check only within layer dirty region, skipping the layer if
-         * unmodified. This pass should reset and refine that region, but
-         * otherwise rely on proper reporting of modified regions by callers of
-         * the open/close layer functions. */
-        guac_rect dirty = current->pending_frame.dirty;
+        /* Resizing a client-side layer clears its entire contents. Every pixel
+         * must therefore be sent again, even if portions of the resized frame
+         * are identical to the previous frame. */
+        int resend =
+            current->pending_frame.width != current->last_frame.width
+            || current->pending_frame.height != current->last_frame.height;
 
-        /* Process the entire default layer if it must be sent again in full.
-         * Clients may not have the contents of the previous frame in this
-         * case, so nothing may be copied from it. */
-        int resend = (current == display->default_layer
-                && display->resend_default_layer);
-        if (resend) {
-            guac_rect_init(&dirty, 0, 0, current->pending_frame.width,
-                    current->pending_frame.height);
+        /* The entire default layer must also be sent again if explicitly
+         * requested. Clients may not have the contents of the previous frame
+         * in this case, so nothing may be copied from it. */
+        if (current == display->default_layer && display->resend_default_layer) {
+            resend = 1;
             current->pending_frame.search_for_copies = 0;
             display->resend_default_layer = 0;
         }
 
-        if (guac_rect_is_empty(&dirty)) {
+        guac_rect dirty;
+        if (resend)
+            guac_rect_init(&dirty, 0, 0,
+                    current->pending_frame.width,
+                    current->pending_frame.height);
+
+        /* If the layer need not be sent again in full, check only within its
+         * reported dirty region and skip the layer if unmodified. This pass
+         * should reset and refine that region, but otherwise rely on proper
+         * reporting of modified regions by callers of the open/close layer
+         * functions. */
+        else if (guac_rect_is_empty(&current->pending_frame.dirty)) {
             current = current->pending_frame.next;
             continue;
         }
+
+        else
+            dirty = current->pending_frame.dirty;
 
         /* Flush any outstanding Cairo operations before directly accessing buffer */
         guac_display_layer_cairo_context* cairo_context = &(current->pending_frame_cairo_context);
@@ -253,9 +265,12 @@ guac_display_plan* PFW_LFR_guac_display_plan_create(guac_display* display) {
                      * would have failed the loop condition earlier) */
                     GUAC_ASSERT(width >= 0);
 
-                    /* Any line that is completely outside the bounds of the
-                     * previous frame is dirty (nothing to compare against) */
-                    if (resend || y >= current->last_frame.height || corner_x >= current->last_frame.width) {
+                    /* Everything is dirty if the layer must be sent again in
+                     * full. Otherwise, any line that is completely outside the
+                     * bounds of the previous frame is dirty (nothing to
+                     * compare against) */
+                    if (resend || y >= current->last_frame.height
+                            || corner_x >= current->last_frame.width) {
                         guac_display_plan_mark_dirty(current, current_cell, &op_count, corner_x, y, width);
                         guac_rect_extend(&current->pending_frame.dirty, &current_cell->dirty);
                     }

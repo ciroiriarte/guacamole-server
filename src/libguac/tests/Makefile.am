@@ -44,6 +44,7 @@ test_libguac_SOURCES =               \
     client/owner.c                   \
     display/decompose_copy.c         \
     display/plan_combine.c           \
+    display/resize.c                 \
     fifo/fifo.c                      \
     file/openat.c                    \
     flag/flag.c                      \

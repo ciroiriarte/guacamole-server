@@ -114,6 +114,13 @@ int guac_rdp_user_size_handler(guac_user* user, int width, int height,
     guac_rdp_settings* settings = rdp_client->settings;
     freerdp* rdp_inst = rdp_client->rdp_inst;
 
+    if (settings->remote_app != NULL) {
+        guac_client_log(client, GUAC_LOG_DEBUG,
+                "Ignoring display resize for RemoteApp session: %ix%i.",
+                width, height);
+        return 0;
+    }
+
     /* The resolution is provided by the client and is not necessarily valid */
     int optimal_resolution = user->info.optimal_resolution;
     if (optimal_resolution <= 0)
